@@ -37,6 +37,7 @@ Python 3.9+ and nothing else. For non-interactive runs (`claude -p` from a sched
 - Times are in the computer's local time zone.
 - A message that arrives while the session is working (from the user, or from another session) runs the prompt hook again in the middle of the turn and gives a newer header. At first the check accepted only the newest one, so a reply begun after the first message was asked for a needless correction; the user saw this several times in one night (17.11.2026). The state now keeps the last 12 headers per session, and the check accepts any header given since the turn began, while a header from an earlier turn is still caught.
 - A decision form can wait for hours. Before 16.11.2026 the check then demanded the header from before the form, so the user saw a reply dated hours earlier than their answer.
+- Sessions often read the clock again with `date` while working and started the reply with that minute (10:11 instead of the hook's 10:10). The check demanded the exact line, so the user kept seeing one-line corrections of a time that was not wrong, and each one woke the session again (20.12.2026). A line with the same day and a time between the hook's time and the moment of the check now passes; earlier times and times from the future (guesses) are still caught.
 
 ## License
 

@@ -2,7 +2,8 @@
 """Stop hook (optional): checks the reply's header line. The final text of the turn must start with the exact line that
 clock_on_prompt.py gave (saved in .claude/time-state.json as "header"), or any header line given since the turn began
 (a message that arrives while the session works, and a long-waiting decision form, give a newer line mid-turn), and
-any other text of the turn that starts with a time must use one of these lines. On a difference it blocks the end of the turn once and asks for a one-line correction.
+any other text of the turn that starts with a time must use one of these lines. A line with the same day and a later time,
+up to the moment of the check (the session read the clock again with `date` while working), also passes. On a difference it blocks the end of the turn once and asks for a one-line correction.
 The reply is already visible by then, so the correction comes as a second, short message. Does nothing when
 stop_hook_active is set (no loops).
 
@@ -14,6 +15,17 @@ from pathlib import Path
 
 STATE = Path(os.environ.get("TIME_STATE") or Path(__file__).resolve().parents[1] / "time-state.json")
 TIMELIKE = re.compile(r"^(?:\S{1,3} \d{2}\.\d{2} · )?\d{1,2}:\d{2} ·")
+WINDOW = re.compile(r"^(\S{1,3} \d{2}\.\d{2} · )(\d{1,2}):(\d{2}) ·")
+
+
+def in_window(line, want, now=None):
+    """Same day as the hook's header, time from the hook's time up to now (+1 min): a true clock reading, not a guess."""
+    a, b = WINDOW.match(want or ""), WINDOW.match(line or "")
+    if not a or not b or a.group(1) != b.group(1):
+        return False
+    now = now or datetime.now()
+    t0, t = int(a.group(2)) * 60 + int(a.group(3)), int(b.group(2)) * 60 + int(b.group(3))
+    return t0 <= t <= now.hour * 60 + now.minute + 1
 
 
 def texts(entry):
@@ -108,7 +120,7 @@ def main():
         allowed += [h["h"] for h in e.get("headers") or [] if (datetime.fromisoformat(h["t"]) - since).total_seconds() >= -60]
     except (ValueError, TypeError, KeyError, AttributeError):
         pass
-    ok = lambda f: any(f.startswith(a) for a in allowed)
+    ok = lambda f: any(f.startswith(a) for a in allowed) or in_window(f, want)
     last = inp.get("last_assistant_message")
     if isinstance(last, str) and last.strip():
         out = out + [last]
