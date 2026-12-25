@@ -17,6 +17,11 @@ The account name is $CLAUDE_ACCOUNT_NAME, or else the name of $CLAUDE_CONFIG_DIR
 Written only on change, because the status line runs many times a minute in every session and the file may wake a
 systemd path unit (see usage-switcher).
 
+Written only by a session that got a reply since its previous refresh (cost.total_api_duration_ms grew in the same
+conversation). An idle session keeps refreshing its status line with the percentages of its own last reply, which can be
+hours old. The first refresh of a session, and of a new conversation in the same pane, only sets the reference point,
+kept in ~/.local/state/account-limits/seen/. If Claude Code stops passing that field, every refresh counts, as before.
+
 Written by Claude (Anthropic) for Fundacja Novus Ignis. Apache-2.0.
 """
 import json, os, subprocess, sys, time
@@ -55,17 +60,36 @@ for row in rl.get("limits") if isinstance(rl.get("limits"), list) else []:
 if models:
     windows["models"] = models
 folder = Path.home() / ".local/state/account-limits"
+api = (inp.get("cost") or {}).get("total_api_duration_ms")
+api = api if isinstance(api, (int, float)) else None
+conversation = str(inp.get("session_id") or "")[:64]
+key = "".join(c for c in (os.environ.get("TMUX_PANE") or conversation) if c.isalnum() or c in "-_") or "unknown"
+seen_file = folder / "seen" / f"{acc}-{key}.json"
+try:
+    seen = json.loads(seen_file.read_text())
+except (OSError, ValueError):
+    seen = {}
+fresh = api is None or (seen.get("conversation") == conversation and api > seen.get("api", 0))
 try:
     old = json.loads((folder / f"{acc}.json").read_text())
     changed = any(old.get(k) != windows.get(k) for k in ("five_hour", "seven_day", "models"))
 except (OSError, ValueError):
     changed = True
-if windows and changed:
+if windows and changed and fresh:
     try:
         folder.mkdir(parents=True, exist_ok=True)
         tmp = folder / f".{acc}.{os.getpid()}"
         tmp.write_text(json.dumps({"account": acc, "when": int(time.time()), **windows}))
         os.replace(tmp, folder / f"{acc}.json")
+    except OSError:
+        pass
+# after the reading is saved: if Claude Code cancels this run halfway, the next refresh repeats it
+if api is not None and seen != {"conversation": conversation, "api": api}:
+    try:
+        seen_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = seen_file.with_name(f".{seen_file.name}.{os.getpid()}")
+        tmp.write_text(json.dumps({"conversation": conversation, "api": api}))
+        os.replace(tmp, seen_file)
     except OSError:
         pass
 if os.environ.get("TMUX_PANE"):
