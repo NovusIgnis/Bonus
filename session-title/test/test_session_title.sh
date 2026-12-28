@@ -58,4 +58,14 @@ check "outside tmux: silent" '|0' "$(printf '%s' '{"hook_event_name":"UserPrompt
 check "bad JSON: silent" '|0' "$(hook 'xx')"
 python3 -I "$H" --refresh backend %7
 check "3 items: /rename Backend (3)" '1' "$(grep -c -- '-l /rename Backend (3)' $HOME/keys.log)"
+# Compaction in the middle of a turn: our record has the new title, the session still has the old one.
+regn() { printf '{"pid":%s,"tmux":"backend:@1.%%7","status":"%s","name":"%s"}' $$ "$1" "$2" > $HOME/.claude/sessions/1.json; }
+echo 0 > $HOME/count-backend; regn idle 'Backend (1)'; : > $HOME/keys.log; : > $HOME/field
+hook '{"hook_event_name":"SessionStart","source":"compact"}' >/dev/null
+check "compaction: our record already has the new title" 'Backend' "$(cat $S/backend.txt)"
+hook '{"hook_event_name":"Stop"}' >/dev/null; sleep 5
+check "Stop after that: helper still renames" 'send-keys -t %7 -l /rename Backend|send-keys -t %7 Enter' "$(paste -sd'|' $HOME/keys.log)"
+regn idle 'Backend'; echo 'Backend (1)' > $S/backend.txt; : > $HOME/keys.log
+hook '{"hook_event_name":"Stop"}' >/dev/null; sleep 4
+check "session already has the right title: nothing typed" '0' "$(wc -l < $HOME/keys.log)"
 echo "RESULT: $OK OK, $BAD BAD"; rm -rf "$T"

@@ -75,8 +75,8 @@ def save_title(session, t):
         pass
 
 
-def status(session):
-    """Status from Claude Code's session registry (<config>/sessions/<pid>.json; undocumented, observed in 2.1)."""
+def registry(session, key):
+    """One field from Claude Code's session registry (<config>/sessions/<pid>.json; undocumented, observed in 2.1)."""
     dirs = {Path(os.environ['CLAUDE_CONFIG_DIR']) / 'sessions'} if os.environ.get('CLAUDE_CONFIG_DIR') else set()
     dirs |= {HOME / '.claude/sessions'} | set(HOME.glob('.claude-*/sessions'))
     for d in dirs:
@@ -86,10 +86,20 @@ def status(session):
                 if str(e.get('tmux') or '').split(':', 1)[0] != session:
                     continue
                 os.kill(int(e['pid']), 0)
-                return str(e.get('status') or '')
+                return str(e.get(key) or '')
             except Exception:
                 continue
     return ''
+
+
+def status(session):
+    return registry(session, 'status')
+
+
+def current_title(session):
+    """The title the session really has. Our own record is only a fallback: after a compaction in the middle of a turn
+    Claude Code did not apply the title from SessionStart, although we had recorded it."""
+    return registry(session, 'name') or last_title(session)
 
 
 def input_text(pane):
@@ -168,7 +178,7 @@ def refresh(session, pane):
     if switched_off(session):
         return 0
     want = title(cfg['sessions'][session], count(cfg, session))
-    if last_title(session) == want:
+    if current_title(session) == want:
         return 0
     command = f'/rename {want}'
     subprocess.run(['tmux', 'send-keys', '-t', pane, '-l', command], timeout=5)
@@ -203,11 +213,11 @@ def hook():
         log(f'{session}: counter error {type(e).__name__}')
         return 0
     if event == 'Stop':
-        if last_title(session) != want:
+        if current_title(session) != want:
             subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), '--refresh', session, pane],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
-            log(f'{session}: Stop, {last_title(session) or "-"} -> {want}, refresh started')
+            log(f'{session}: Stop, {current_title(session) or "-"} -> {want}, refresh started')
         return 0
     print(json.dumps({'hookSpecificOutput': {'hookEventName': event, 'sessionTitle': want}}, ensure_ascii=False))
     if last_title(session) != want:
