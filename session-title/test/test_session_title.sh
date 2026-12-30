@@ -11,7 +11,7 @@ cat > $HOME/bin/tmux <<'P'
 #!/usr/bin/env bash
 case "$1" in
   display-message) cat "$HOME/tmuxname";;
-  capture-pane) printf '\xe2\x9d\xaf %s\n' "$(cat "$HOME/field")";;
+  capture-pane) cat "$HOME/screen" 2>/dev/null; printf '\xe2\x9d\xaf %s\n' "$(cat "$HOME/field")";;
   send-keys) echo "$*" >> "$HOME/keys.log"
     if [ "$4" = -l ] && [ -f "$HOME/user-types-meanwhile" ]; then printf 'user text %s' "$5" > "$HOME/field";
     elif [ "$4" = -l ]; then printf '%s' "$5" > "$HOME/field"; elif [ "$4" = Enter ]; then : > "$HOME/field"; fi;;
@@ -68,4 +68,15 @@ check "Stop after that: helper still renames" 'send-keys -t %7 -l /rename Backen
 regn idle 'Backend'; echo 'Backend (1)' > $S/backend.txt; : > $HOME/keys.log
 hook '{"hook_event_name":"Stop"}' >/dev/null; sleep 4
 check "session already has the right title: nothing typed" '0' "$(wc -l < $HOME/keys.log)"
+# The turn is over, only background work runs.
+echo 0 > $HOME/count-backend; REN='send-keys -t %7 -l /rename Backend|send-keys -t %7 Enter'
+go() { : > $HOME/keys.log; python3 -I "$H" --refresh backend %7; paste -sd'|' $HOME/keys.log; }
+regn busy 'Backend (1)'; echo '✻ Waiting for 1 background agent to finish' > $HOME/screen
+check "busy, waiting for a background agent: renames" "$REN" "$(go)"
+regn shell 'Backend (1)'; : > $HOME/screen
+check "shell, only a background command: renames" "$REN" "$(go)"
+regn busy 'Backend (1)'; printf '✻ Waiting for 1 background agent to finish\n esc to interrupt\n' > $HOME/screen
+check "new turn running, old notice on screen: nothing typed" '' "$(go)"
+regn waiting 'Backend (1)'; echo '✻ Waiting for 1 background agent to finish' > $HOME/screen
+check "form open during background work: nothing typed" '' "$(go)"
 echo "RESULT: $OK OK, $BAD BAD"; rm -rf "$T"

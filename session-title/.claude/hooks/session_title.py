@@ -5,7 +5,7 @@ Claude Code hook for sessions that run in tmux. Register it for SessionStart, Us
 
 - SessionStart and UserPromptSubmit: returns the title in `sessionTitle` (documented for these two events only).
 - Stop: if the count changed during the turn (e.g. the session closed an item after the user said "done"), starts a
-  detached helper. The helper waits until the session is idle and its input field is empty, then types
+  detached helper. The helper waits until the turn is over (background work may still run) and its input field is empty, then types
   `/rename <title>` into the session's own tmux pane. /rename is a local command: no model call, no usage.
 
 Configuration: ~/.config/session-title/config.json
@@ -24,6 +24,7 @@ CONF = HOME / '.config/session-title'
 STATE = HOME / '.local/state/session-title'
 NAME = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
 PANE = re.compile(r'^%\d+$')
+BACKGROUND = re.compile(r'Waiting for \d+ background \w+ to finish')
 WAIT_S = int(os.environ.get('SESSION_TITLE_WAIT_S', '600'))
 
 
@@ -151,11 +152,23 @@ def input_text(pane):
     return ''.join(out).replace('\xa0', ' ').strip()
 
 
+def turn_over(session, pane):
+    """The turn has ended: idle, shell (only a background command runs), or busy with the screen saying that the session
+    waits for background work. While a subagent works, the registry keeps "busy" although the turn is over."""
+    s = status(session)
+    if s in ('idle', 'shell'):
+        return True
+    if s != 'busy':
+        return False
+    r = subprocess.run(['tmux', 'capture-pane', '-p', '-t', pane], capture_output=True, text=True, timeout=5)
+    return r.returncode == 0 and bool(BACKGROUND.search(r.stdout)) and 'esc to interrupt' not in r.stdout.lower()
+
+
 def ready(session, pane):
-    if status(session) != 'idle' or input_text(pane) != '':
+    if not turn_over(session, pane) or input_text(pane) != '':
         return False
     time.sleep(2)
-    return status(session) == 'idle' and input_text(pane) == ''
+    return turn_over(session, pane) and input_text(pane) == ''
 
 
 def refresh(session, pane):
@@ -183,7 +196,7 @@ def refresh(session, pane):
     command = f'/rename {want}'
     subprocess.run(['tmux', 'send-keys', '-t', pane, '-l', command], timeout=5)
     time.sleep(0.8)
-    if input_text(pane) != command or status(session) != 'idle':
+    if input_text(pane) != command or not turn_over(session, pane):
         for _ in command:  # no Enter; remove only what we typed
             subprocess.run(['tmux', 'send-keys', '-t', pane, 'BSpace'], timeout=5)
         log(f'{session}: aborted, input field or session state changed; own text removed')

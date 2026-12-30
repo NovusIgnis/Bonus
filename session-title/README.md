@@ -12,18 +12,18 @@ A hook for [Claude Code](https://claude.com/claude-code) sessions that run in `t
 | Event | What the hook does |
 | --- | --- |
 | `SessionStart`, `UserPromptSubmit` | Returns the title in `sessionTitle`. |
-| `Stop` (end of turn) | If the count changed during the turn, starts a detached helper and returns at once. The helper waits until the session is idle and its input field is empty, then types `/rename <title>` into the session's own tmux pane. |
+| `Stop` (end of turn) | If the count changed during the turn, starts a detached helper and returns at once. The helper waits until the turn is over (background work may still run) and the input field is empty, then types `/rename <title>` into the session's own tmux pane. |
 
 `/rename` is a local command: no model call, no usage. The helper:
 - types only into the pane of the session the title belongs to;
-- never types while a form or a permission prompt is open (status is not `idle`) or while there is text in the input field;
+- never types while a form or a permission prompt is open (status is `waiting`) or while there is text in the input field;
 - if anything changes while it types, it does not press Enter and removes only its own characters;
 - gives up after 10 minutes and logs it; the next message sets the title anyway.
 
 | File | What it does |
 | --- | --- |
 | `.claude/hooks/session_title.py` | The hook and the helper (Python 3.9+, nothing to install). |
-| `test/test_session_title.sh` | 20 checks with a fake tmux, counter and session registry. |
+| `test/test_session_title.sh` | 27 checks with a fake tmux, counter and session registry. |
 
 ## Setup
 
@@ -56,6 +56,7 @@ It took us a week to get the title to change reliably. What we learned, in Claud
 - **A conversation that ran under another Claude account loses its title and history in the app.** If you move sessions between accounts, as with our [`account-limits`](../account-limits/) tool, the title may stop updating until the conversation is back on its own account. In our case an entry from the other account in the conversation record kept the title from reaching the app, and changing the hook did not help.
 - **A very large conversation file can stop the title from reaching the app.** Three of our sessions had transcripts of 215 to 633 MB. The title changed locally, but not in the app, and restarting did not help. Claude Code's debug log said that earlier titles were not read because the file was too large. After we split the transcript with [`long-conversations`](../long-conversations/), the titles changed again in all three. We did not find the exact size limit, and in one case the title had also been changed by hand in the app shortly before.
 - **After a compaction in the middle of a turn, the title from `SessionStart` may not be applied.** One session closed its last item and was compacted a moment later. The hook returned the new title and recorded it, but the session kept the old one, and `Stop` then saw nothing to change. `Stop` and the helper now compare with the title in Claude Code's session registry, not with the hook's own record.
+- **While a subagent works in the background, the session does not become `idle`.** After the turn ends the registry keeps `busy`, or `shell` when only a background command runs. The helper used to wait 10 minutes and give up, so our busiest session kept an old count most of the time. The helper now also accepts `shell`, and `busy` when the screen says "Waiting for N background … to finish" and does not show "esc to interrupt".
 - **Zero-width characters are removed** from titles, so they cannot be used to make the same title "different".
 - The helper reads files that Claude Code writes but does not document: `<config>/sessions/<pid>.json` (with `status`, `name` and `tmux`). `<config>` is `CLAUDE_CONFIG_DIR` if set, otherwise `~/.claude`. It finds the input field on the screen by the `❯` prompt sign and treats grey or dim text as a suggestion. All of this may change in any version.
 - `/rename` adds a short note to the session's context ("The user named this session …"). It costs nothing until the next message.
